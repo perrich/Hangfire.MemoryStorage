@@ -31,16 +31,14 @@ namespace Hangfire.MemoryStorage
         {
             // try to acquire an existing lock or create a new one if none exists for the resource
             // in case of an timeout throw a DistributedLockTimeoutException (was SynchronizationLockException before)
-            if(!_locks.GetOrAdd(resource, new SemaphoreSlim(1)).Wait(timeout))
+            var lockInstance = _locks.GetOrAdd(resource, new SemaphoreSlim(1));
+            if (!lockInstance.Wait(timeout))
                 throw new DistributedLockTimeoutException(resource);
 
-            // return an IDisposable that releases the lock when disposed
-            return Disposable.Create(() =>
-            {
-                _locks.TryRemove(resource, out SemaphoreSlim lockInstance);
-                lockInstance?.Release();
-                lockInstance?.Dispose();
-            });
+            // Keep the semaphore in the dictionary for the lifetime of the connection.
+            // Removing and disposing it while other waiters still hold a reference races
+            // with AcquireDistributedLock and throws ObjectDisposedException.
+            return Disposable.Create(() => lockInstance.Release());
         }
 
         public override void AnnounceServer(string serverId, ServerContext context)
